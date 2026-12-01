@@ -2703,7 +2703,9 @@ body.viewer-mode #pg-feed-readonly{display:block!important;}
       </div>
       <div class="pg-ttl" style="font-size:14px;margin-bottom:10px;">💰 تكلفة الأسماك بالقطاعات</div><div id="d-costs"><div class="loading"><div class="spin"></div> تحميل...</div></div>
       <div class="pg-ttl" style="font-size:14px;margin-top:18px;margin-bottom:10px;">🌿 تكلفة العلف بالقطاعات</div><div id="d-feedcosts"><div class="loading"><div class="spin"></div> تحميل...</div></div>
-      <div class="pg-ttl" style="font-size:14px;margin-top:18px;margin-bottom:10px;">📈 الربح والخسارة لكل قطاع</div><div id="d-pnl-cards"><div class="loading"><div class="spin"></div> تحميل...</div></div>
+      <div class="pg-ttl" style="font-size:14px;margin-top:18px;margin-bottom:10px;">📈 الربح والخسارة لكل قطاع</div>
+      <button class="btn btn-gold" style="margin-bottom:10px;" onclick="openSectorPnlExport()">📤 تصدير بيانات قطاع واحد (تكلفة + بيع = ربح)</button>
+      <div id="d-pnl-cards"><div class="loading"><div class="spin"></div> تحميل...</div></div>
       <div class="pg-ttl" style="font-size:14px;margin-top:18px;margin-bottom:10px;">🌊 القطاعات</div><div id="d-sectors"><div class="loading"><div class="spin"></div> تحميل...</div></div>
       <div class="pg-ttl" style="font-size:14px;margin-top:18px;margin-bottom:10px;">🏭 المخزن</div><div id="d-store"><div class="loading"><div class="spin"></div> تحميل...</div></div>
       <div class="pg-ttl" style="font-size:14px;margin-top:18px;margin-bottom:10px;">⏱️ آخر العمليات</div><div id="d-logs"><div class="loading"><div class="spin"></div> تحميل...</div></div>
@@ -6656,17 +6658,7 @@ function exportZaria2027PDF(){
 
 // نقل زريعة 2027 للقطاعات (فتح نافذة النقل)
 function transferZaria2027ToSectors(){
-  const z2027Data = state.sectors['zaria2027'] || {};
-  const zariaList = Object.entries(z2027Data.zaria || {});
-  
-  if(zariaList.length === 0){
-    alert('لا توجد دفعات زريعة مسجلة للنقل');
-    return;
-  }
-
-  // فتح صفحة النقل مع تصفية زريعة 2027
-  showPage('transfers');
-  // يمكن إضافة فلتر خاص هنا لاحقاً
+  openZaria2027TransferModal();
 }
 
 function renderSectors(){
@@ -6756,6 +6748,7 @@ function renderSectors(){
         </div>
         <button class="btn btn-green" style="margin-top:10px;" onclick="quickFish('${k}')">➕ إضافة سمك</button>
         <button class="btn btn-harvest" style="margin-top:7px;" onclick="openHarvest('${k}')">🐠 إخراج سمك كبير</button>
+        ${k==='zaria2027' ? `<button class="btn" style="margin-top:7px;background:linear-gradient(135deg,#6c5ce7,#a29bfe);color:#fff;border:none;" onclick="openZaria2027TransferModal()">🔄 نقل زريعة 2027 إلى قطاع</button>` : ''}
 
         <div style="background:rgba(255,209,102,.05);border:1px solid rgba(255,209,102,.15);border-radius:11px;padding:11px;margin-top:9px;">
           <div style="font-size:12px;font-weight:700;color:var(--gold);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;">
@@ -9689,6 +9682,296 @@ window.openZariaToSectorModal = openZariaToSectorModal;
 window.closeZariaToSectorModal = closeZariaToSectorModal;
 window.updateZariaToSectorPreview = updateZariaToSectorPreview;
 window.executeZariaToSector = executeZariaToSector;
+
+// ══════════════════════════════════════════════════════════════════
+//  🔄 نقل كل بيانات «زريعة 2027» إلى قطاع آخر
+//  (الأسماك + الزريعة + العلف + المصروفات + سجلات القطاع) — نقل وليس نسخ
+// ══════════════════════════════════════════════════════════════════
+function z27Collect() {
+  const SRC = 'zaria2027';
+  const d = state.sectors[SRC] || {};
+  const fish   = Object.entries(d.fish || {});
+  const batches= Object.entries(d.zaria || {});
+  const extras = Object.entries(d.extras || {});
+  const zExp   = Object.entries(d.zariaExpenses || {});
+  const zFeed  = Object.entries(d.zariaFeed || {});
+  const logs   = Object.entries(state.logs || {}).filter(([, l]) => l && l.sector === SRC);
+  const feedLogs = logs.filter(([, l]) => l.type === 'feed_out');
+  const fishLogs = logs.filter(([, l]) => l.type === 'fish_in' || l.type === 'fish_out');
+
+  // علف zariaFeed الذي له سجل مطابق في logs لا يُحسب مرتين
+  const pool = {};
+  const sig = (date, kg, cost) => (date || '') + '|' + Math.round(kg || 0) + '|' + Math.round(cost || 0);
+  feedLogs.forEach(([, l]) => { const s = sig(l.date, l.qty, l.feedCost); pool[s] = (pool[s] || 0) + 1; });
+  const extraFeed = [];
+  zFeed.forEach(([fid, f]) => {
+    const s = sig(f.date, f.weight, f.cost);
+    if (pool[s] > 0) pool[s]--; else extraFeed.push([fid, f]);
+  });
+
+  const fishCost  = fish.reduce((s, [, f]) => s + calcFishTotalCost(f), 0)
+                  + batches.reduce((s, [, z]) => s + (z.qty || 0) * (z.price || 0), 0);
+  const feedKg    = feedLogs.reduce((s, [, l]) => s + (l.qty || 0), 0) + extraFeed.reduce((s, [, f]) => s + (f.weight || 0), 0);
+  const feedCost  = feedLogs.reduce((s, [, l]) => s + (l.feedCost || 0), 0) + extraFeed.reduce((s, [, f]) => s + (f.cost || 0), 0);
+  const expCost   = extras.reduce((s, [, e]) => s + (e.amount || 0), 0) + zExp.reduce((s, [, e]) => s + (e.amount || 0), 0);
+  return { d, fish, batches, extras, zExp, zFeed, feedLogs, fishLogs, extraFeed, fishCost, feedKg, feedCost, expCost,
+           total: fishCost + feedCost + expCost };
+}
+
+function openZaria2027TransferModal() {
+  const info = z27Collect();
+  if (!info.fish.length && !info.batches.length && !info.feedLogs.length && !info.extraFeed.length && !info.extras.length && !info.zExp.length) {
+    toast('ℹ️ زريعة 2027 فارغة — لا توجد بيانات للنقل', 'err'); return;
+  }
+  const old = document.getElementById('z27-transfer-modal'); if (old) old.remove();
+  const modal = document.createElement('div');
+  modal.className = 'mo'; modal.id = 'z27-transfer-modal';
+  modal.onclick = e => { if (e.target === modal) closeZaria2027TransferModal(); };
+  const opts = Object.entries(SECTORS).filter(([k]) => k !== 'zaria2027')
+    .map(([k, s]) => `<option value="${k}">${s.icon} ${s.name}</option>`).join('');
+  const row = (l, v) => `<div style="display:flex;justify-content:space-between;"><span>${l}</span><span>${v}</span></div>`;
+  modal.innerHTML = `
+    <div class="mo-box" style="max-width:500px;">
+      <div class="mo-hdl"></div>
+      <div class="mo-ttl">🔄 نقل زريعة 2027 إلى قطاع</div>
+      <div class="fg"><label class="fl">اختر القطاع المراد النقل إليه</label>
+        <select class="fc" id="z27-target"><option value="">-- اختر القطاع --</option>${opts}</select></div>
+      <div style="background:rgba(0,0,0,.2);border-radius:10px;padding:11px;font-size:12px;line-height:1.9;">
+        ${row('🐟 أنواع السمك', (info.fish.length + info.batches.length) + ' بند')}
+        ${row('💰 تكلفة السمك/الزريعة', fmtCost(info.fishCost))}
+        ${row('🌿 العلف', Math.round(info.feedKg).toLocaleString('ar-EG') + ' كجم — ' + fmtCost(info.feedCost))}
+        ${row('💸 المصروفات', fmtCost(info.expCost))}
+        <div style="border-top:1px solid rgba(255,255,255,.12);margin-top:6px;padding-top:6px;color:var(--cyan);font-weight:800;">${row('📊 الإجمالي', fmtCost(info.total))}</div>
+      </div>
+      <div class="ibox warn" style="margin-top:10px;">⚠️ هذا <b>نقل</b>: ستظهر كل البيانات في القطاع المختار وتُفرَّغ من زريعة 2027. إن كان القطاع المختار به بيانات فستُضاف إليها.</div>
+      <div style="display:flex;gap:9px;margin-top:12px;">
+        <button class="btn btn-green" id="z27-exec-btn" onclick="executeZaria2027Transfer()">✅ تنفيذ النقل</button>
+        <button class="btn btn-danger" onclick="closeZaria2027TransferModal()">✕ إلغاء</button>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+  requestAnimationFrame(() => requestAnimationFrame(() => modal.classList.add('open')));
+}
+function closeZaria2027TransferModal() {
+  const m = document.getElementById('z27-transfer-modal');
+  if (m) { m.classList.remove('open'); setTimeout(() => m.remove(), 350); }
+}
+
+async function executeZaria2027Transfer() {
+  const SRC = 'zaria2027';
+  const target = document.getElementById('z27-target')?.value;
+  if (!target || !SECTORS[target] || target === SRC) { toast('❌ اختر القطاع المراد النقل إليه', 'err'); return; }
+  const btn = document.getElementById('z27-exec-btn');
+  if (btn && btn.disabled) return;
+  const info = z27Collect();
+  if (!confirm('نقل كل بيانات زريعة 2027 إلى ' + SECTORS[target].name + '؟\nالإجمالي: ' + fmtCost(info.total))) return;
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> جاري النقل...'; }
+
+  try {
+    const now = Date.now();
+    const today = new Date().toISOString().split('T')[0];
+    const tb = 'sectors/' + target, sb = 'sectors/' + SRC;
+    const mark = 'منقول من زريعة 2027';
+    const u = {};
+
+    // 1) الأسماك
+    info.fish.forEach(([fid, f]) => {
+      const k = window.dbPush(window.dbRef(db, tb + '/fish')).key;
+      u[tb + '/fish/' + k] = Object.assign({}, f, { fromZaria2027: true, ts: f.ts || now,
+        notes: (f.notes ? f.notes + ' | ' : '') + mark });
+    });
+    u[sb + '/fish'] = null;
+
+    // 2) دفعات الزريعة تتحول إلى أسماك
+    info.batches.forEach(([zid, z]) => {
+      const k = window.dbPush(window.dbRef(db, tb + '/fish')).key;
+      const fe = { type: z.fishType || 'زريعة', value: z.qty || 0, unit: 'count', date: z.date || today, ts: now,
+                   fromZaria: true, fromZaria2027: true, notes: (z.notes ? z.notes + ' | ' : '') + mark };
+      if ((z.price || 0) > 0) fe.price = z.price;
+      u[tb + '/fish/' + k] = fe;
+    });
+    u[sb + '/zaria'] = null;
+
+    // 3) العلف: سجلات القطاع تُنقل كما هي إلى القطاع الجديد (دون المساس بالمخزن)
+    info.feedLogs.forEach(([id, l]) => {
+      u['logs/' + id + '/sector'] = target;
+      u['logs/' + id + '/type'] = 'feed_from_zaria';
+      u['logs/' + id + '/float'] = l.float || l.floatType || 'float';
+      u['logs/' + id + '/movedFrom'] = SRC;
+      u['logs/' + id + '/notes'] = mark + (l.details ? ' | ' + l.details : (l.notes ? ' | ' + l.notes : ''));
+    });
+    // علف zariaFeed الذي لا يوجد له سجل → يُنشأ له سجل
+    info.extraFeed.forEach(([fid, f]) => {
+      const lk = window.dbPush(window.dbRef(db, 'logs')).key;
+      u['logs/' + lk] = { type: 'feed_from_zaria', sector: target, feedType: f.feedType || '', float: f.float || f.floatType || 'float',
+        qty: f.weight || 0, qtyLabel: Math.round((f.weight || 0) * 100) / 100 + ' كجم', feedCost: f.cost || 0,
+        date: f.date || today, ts: now, movedFrom: SRC, notes: mark + (f.notes ? ' | ' + f.notes : '') };
+    });
+    u[sb + '/zariaFeed'] = null;
+
+    // 4) المصروفات
+    info.extras.forEach(([eid, e]) => {
+      const k = window.dbPush(window.dbRef(db, tb + '/extras')).key;
+      u[tb + '/extras/' + k] = Object.assign({}, e, { fromZaria2027: true,
+        details: (e.details ? e.details + ' — ' : '') + mark });
+    });
+    u[sb + '/extras'] = null;
+    info.zExp.forEach(([eid, e]) => {
+      if ((e.amount || 0) <= 0) return;
+      const k = window.dbPush(window.dbRef(db, tb + '/extras')).key;
+      u[tb + '/extras/' + k] = { name: e.name || 'مصروف', details: (e.notes ? e.notes + ' — ' : '') + mark,
+        amount: e.amount, date: e.date || today, ts: now, fromZaria2027: true };
+    });
+    u[sb + '/zariaExpenses'] = null;
+
+    // 5) سجلات إضافة/بيع السمك تتبع القطاع الجديد
+    info.fishLogs.forEach(([id]) => { u['logs/' + id + '/sector'] = target; u['logs/' + id + '/movedFrom'] = SRC; });
+
+    // 6) سجل العملية
+    const lk2 = window.dbPush(window.dbRef(db, 'logs')).key;
+    u['logs/' + lk2] = { type: 'zaria_to_fish', sector: target, fishType: 'زريعة 2027 (كامل)',
+      qty: info.fish.reduce((s, [, f]) => s + ((f.unit || 'kg') === 'count' ? (f.value || 0) : 0), 0) + info.batches.reduce((s, [, z]) => s + (z.qty || 0), 0),
+      fishCost: info.fishCost, feedKg: info.feedKg, feedCost: info.feedCost, expCost: info.expCost, totalCost: info.total,
+      date: today, ts: now, notes: 'نقل كامل بيانات زريعة 2027 إلى ' + SECTORS[target].name };
+
+    await window.dbUpdate(window.dbRef(db, '/'), u);
+    closeZaria2027TransferModal();
+    toast('✅ تم نقل كل بيانات زريعة 2027 إلى ' + SECTORS[target].name + ' — ' + fmtCost(info.total), 'ok');
+    renderSectors(); renderZaria2027Page(); renderDashboard();
+  } catch (err) {
+    console.error('executeZaria2027Transfer error:', err);
+    toast('❌ فشل النقل: ' + err.message, 'err');
+    if (btn) { btn.disabled = false; btn.innerHTML = '✅ تنفيذ النقل'; }
+  }
+}
+window.openZaria2027TransferModal = openZaria2027TransferModal;
+window.closeZaria2027TransferModal = closeZaria2027TransferModal;
+window.executeZaria2027Transfer = executeZaria2027Transfer;
+
+// ══════════════════════════════════════════════════════════════════
+//  📤 تصدير قطاع واحد: (تكلفة السمك + العلف + المصاريف) مقابل مبلغ البيع → الربح
+//  الزريعة الموجودة في قسم الزريعة لا تدخل في الحساب
+// ══════════════════════════════════════════════════════════════════
+function sectorPnlNumbers(k) {
+  const fish = sectorTotalCost(k), feed = sectorFeedCost(k), kg = sectorFeedKg(k), exp = sectorExtraCost(k);
+  return { fish, feed, kg, exp, total: fish + feed + exp, recorded: sectorHarvestRevenue(k) };
+}
+function _spFmt(n) { return (n || 0).toLocaleString('ar-EG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ج.م'; }
+
+function openSectorPnlExport() {
+  const old = document.getElementById('sp-export-modal'); if (old) old.remove();
+  const keys = Object.keys(SECTORS);
+  const first = keys.find(k => { const n = sectorPnlNumbers(k); return n.total > 0; }) || keys[0];
+  const modal = document.createElement('div');
+  modal.className = 'mo'; modal.id = 'sp-export-modal';
+  modal.onclick = e => { if (e.target === modal) closeSectorPnlExport(); };
+  modal.innerHTML = `
+    <div class="mo-box" style="max-width:500px;">
+      <div class="mo-hdl"></div>
+      <div class="mo-ttl">📤 تصدير قطاع — حساب الربح</div>
+      <div class="fg"><label class="fl">اختر القطاع</label>
+        <select class="fc" id="sp-sector" onchange="spOnSectorChange()">
+          ${keys.map(k => `<option value="${k}" ${k === first ? 'selected' : ''}>${SECTORS[k].icon} ${SECTORS[k].name}</option>`).join('')}
+        </select></div>
+      <div id="sp-costs" style="background:rgba(0,0,0,.2);border-radius:10px;padding:11px;font-size:12px;line-height:1.9;"></div>
+      <div class="fg" style="margin-top:12px;"><label class="fl">💰 بعت السمك بكام في هذا القطاع؟ (ج.م)</label>
+        <input class="fc" type="number" id="sp-sale" min="0" step="0.01" placeholder="أدخل مبلغ البيع" oninput="spUpdate()"></div>
+      <div id="sp-result" style="border-radius:10px;padding:11px;text-align:center;font-weight:900;font-size:15px;margin-bottom:6px;"></div>
+      <div style="font-size:10px;color:var(--muted);margin-bottom:10px;">ℹ️ الزريعة الموجودة في قسم الزريعة لا تُحسب ضمن القطاع ولا الربح.</div>
+      <div style="display:flex;gap:9px;">
+        <button class="btn btn-gold" onclick="exportSectorPnlPDF()">📄 تصدير PDF</button>
+        <button class="btn btn-danger" onclick="closeSectorPnlExport()">✕ إغلاق</button>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+  spOnSectorChange();
+  requestAnimationFrame(() => requestAnimationFrame(() => modal.classList.add('open')));
+}
+function closeSectorPnlExport() {
+  const m = document.getElementById('sp-export-modal');
+  if (m) { m.classList.remove('open'); setTimeout(() => m.remove(), 350); }
+}
+function spOnSectorChange() {
+  const k = document.getElementById('sp-sector')?.value; if (!k) return;
+  const n = sectorPnlNumbers(k);
+  const row = (l, v) => `<div style="display:flex;justify-content:space-between;"><span>${l}</span><span>${v}</span></div>`;
+  document.getElementById('sp-costs').innerHTML =
+    row('🐟 تكلفة السمك', _spFmt(n.fish)) +
+    row('🌿 تكلفة العلف' + (n.kg > 0 ? ' (' + Math.round(n.kg).toLocaleString('ar-EG') + ' كجم)' : ''), _spFmt(n.feed)) +
+    row('💸 المصاريف', _spFmt(n.exp)) +
+    `<div style="border-top:1px solid rgba(255,255,255,.12);margin-top:6px;padding-top:6px;color:var(--cyan);font-weight:800;">${row('📊 إجمالي التكلفة', _spFmt(n.total))}</div>`;
+  const sale = document.getElementById('sp-sale');
+  if (sale) sale.value = n.recorded > 0 ? n.recorded : '';
+  spUpdate();
+}
+function spUpdate() {
+  const k = document.getElementById('sp-sector')?.value; if (!k) return;
+  const n = sectorPnlNumbers(k);
+  const sale = parseFloat(document.getElementById('sp-sale')?.value) || 0;
+  const net = sale - n.total;
+  const box = document.getElementById('sp-result'); if (!box) return;
+  if (!sale) { box.style.background = 'rgba(255,255,255,.05)'; box.style.color = 'var(--muted)'; box.textContent = 'أدخل مبلغ البيع لحساب الربح'; return; }
+  box.style.background = net > 0 ? 'rgba(6,214,160,.12)' : net < 0 ? 'rgba(231,76,60,.12)' : 'rgba(255,255,255,.07)';
+  box.style.color = net > 0 ? 'var(--profit-color)' : net < 0 ? 'var(--loss-color)' : 'var(--text)';
+  box.textContent = (net > 0 ? '📈 الربح: ' : net < 0 ? '📉 الخسارة: ' : '⚖️ تعادل: ') + _spFmt(Math.abs(net));
+}
+
+function exportSectorPnlPDF() {
+  const k = document.getElementById('sp-sector')?.value; if (!k) return;
+  const sec = SECTORS[k], n = sectorPnlNumbers(k);
+  const sale = parseFloat(document.getElementById('sp-sale')?.value);
+  if (isNaN(sale) || sale < 0) { toast('❌ أدخل مبلغ البيع أولاً', 'err'); return; }
+  const net = sale - n.total;
+  const ascii = v => Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const d = state.sectors[k] || {};
+  const sheets = [];
+
+  // 1) الملخص
+  sheets.push({ name: 'الملخص', data: [
+    ['📊 ملخص الربح والخسارة — ' + sec.name, '', ''],
+    ['البند', 'التفاصيل', 'المبلغ'],
+    ['🐟 تكلفة السمك', Object.keys(d.fish || {}).length + ' بند', _pdfFmtMoney(n.fish)],
+    ['🌿 تكلفة العلف', n.kg > 0 ? _pdfFmtKg(n.kg) : '—', _pdfFmtMoney(n.feed)],
+    ['💸 المصاريف', Object.keys(d.extras || {}).length + ' بند', _pdfFmtMoney(n.exp)],
+    ['📊 إجمالي التكلفة', '', _pdfFmtMoney(n.total)],
+    ['💰 مبلغ بيع السمك', 'مُدخل يدوياً', _pdfFmtMoney(sale)],
+    [net >= 0 ? '📊 صافي الربح' : '📊 صافي الخسارة', 'المبيعات − التكلفة', (net >= 0 ? '+' : '-') + ascii(net) + ' ج.م']
+  ]});
+
+  // 2) السمك
+  const fishRows = Object.values(d.fish || {}).sort((a, b) => (a.date || '') < (b.date || '') ? -1 : 1).map(f => [
+    f.type || '—', fmtFish(f), f.price > 0 ? _pdfFmtMoney(f.price) : '—', _pdfFmtMoney(calcFishTotalCost(f)), f.date || '—', f.notes || ''
+  ]);
+  sheets.push({ name: 'السمك', data: [['🐟 تكلفة السمك', '', '', '', '', ''],
+    ['النوع', 'الكمية', 'سعر الوحدة', 'التكلفة', 'التاريخ', 'ملاحظات']]
+    .concat(fishRows.length ? fishRows : [['لا يوجد سمك', '', '', '', '', '']])
+    .concat([['📊 إجمالي تكلفة السمك', '', '', _pdfFmtMoney(n.fish), '', '']]) });
+
+  // 3) العلف
+  const feedLogs = Object.values(state.logs || {}).filter(l => l && !l.archivedCycle && l.sector === k &&
+    (l.type === 'feed_from_zaria' || (l.type === 'feed_out' && (l.notes || '').indexOf('علف زريعة') === -1)))
+    .sort((a, b) => (a.date || '') < (b.date || '') ? -1 : 1);
+  const feedRows = feedLogs.map(l => [l.date || '—', 'علف ' + (l.feedType || '?') + '%', _pdfFmtKg(l.qty || 0), (l.feedCost > 0 ? _pdfFmtMoney(l.feedCost) : '—')]);
+  sheets.push({ name: 'العلف', data: [['🌿 تكلفة العلف', '', '', ''], ['التاريخ', 'النوع', 'الكمية', 'التكلفة']]
+    .concat(feedRows.length ? feedRows : [['لا يوجد علف', '', '', '']])
+    .concat([['📊 إجمالي العلف', '', _pdfFmtKg(n.kg), _pdfFmtMoney(n.feed)]]) });
+
+  // 4) المصاريف
+  const exRows = Object.values(d.extras || {}).sort((a, b) => (a.date || '') < (b.date || '') ? -1 : 1)
+    .map(e => [e.date || '—', e.name || '—', e.details || e.notes || '', _pdfFmtMoney(e.amount || 0)]);
+  sheets.push({ name: 'المصاريف', data: [['💸 المصاريف', '', '', ''], ['التاريخ', 'البند', 'التفاصيل', 'المبلغ']]
+    .concat(exRows.length ? exRows : [['لا توجد مصاريف', '', '', '']])
+    .concat([['📊 إجمالي المصاريف', '', '', _pdfFmtMoney(n.exp)]]) });
+
+  const html = sheetsToHTML(sheets, 'تقرير ربح وخسارة — ' + sec.name, '🐟 تكلفة السمك + العلف + المصاريف مقابل مبلغ البيع (بدون الزريعة)');
+  openPrintWindow(html, 'ربح_' + sec.name + '_' + new Date().toISOString().split('T')[0]);
+  toast('📄 اختر "حفظ كـ PDF" من نافذة الطباعة', 'ok');
+}
+window.openSectorPnlExport = openSectorPnlExport;
+window.closeSectorPnlExport = closeSectorPnlExport;
+window.spOnSectorChange = spOnSectorChange;
+window.spUpdate = spUpdate;
+window.exportSectorPnlPDF = exportSectorPnlPDF;
 
 // ══════════════════════════════════════════════════════════════════
 //  🚚 مصدر العلف (جبت العلف منين) — اقتراحات من المصادر السابقة
