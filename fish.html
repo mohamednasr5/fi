@@ -2705,6 +2705,7 @@ body.viewer-mode #pg-feed-readonly{display:block!important;}
       <div class="pg-ttl" style="font-size:14px;margin-top:18px;margin-bottom:10px;">🌿 تكلفة العلف بالقطاعات</div><div id="d-feedcosts"><div class="loading"><div class="spin"></div> تحميل...</div></div>
       <div class="pg-ttl" style="font-size:14px;margin-top:18px;margin-bottom:10px;">📈 الربح والخسارة لكل قطاع</div>
       <button class="btn btn-gold" style="margin-bottom:10px;" onclick="openSectorPnlExport()">📤 تصدير بيانات قطاع واحد (تكلفة + بيع = ربح)</button>
+      <button class="btn" style="margin-bottom:10px;background:linear-gradient(135deg,#128c7e,#25d366);color:#fff;border:none;" onclick="openSectorPnlExport('image')">📸 تصدير صورة الربح فقط — إرسال واتساب</button>
       <div id="d-pnl-cards"><div class="loading"><div class="spin"></div> تحميل...</div></div>
       <div class="pg-ttl" style="font-size:14px;margin-top:18px;margin-bottom:10px;">🌊 القطاعات</div><div id="d-sectors"><div class="loading"><div class="spin"></div> تحميل...</div></div>
       <div class="pg-ttl" style="font-size:14px;margin-top:18px;margin-bottom:10px;">🏭 المخزن</div><div id="d-store"><div class="loading"><div class="spin"></div> تحميل...</div></div>
@@ -9858,7 +9859,7 @@ function sectorPnlNumbers(k) {
 }
 function _spFmt(n) { return (n || 0).toLocaleString('ar-EG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ج.م'; }
 
-function openSectorPnlExport() {
+function openSectorPnlExport(mode) {
   const old = document.getElementById('sp-export-modal'); if (old) old.remove();
   const keys = Object.keys(SECTORS);
   const first = keys.find(k => { const n = sectorPnlNumbers(k); return n.total > 0; }) || keys[0];
@@ -9879,7 +9880,8 @@ function openSectorPnlExport() {
       <div id="sp-result" style="border-radius:10px;padding:11px;text-align:center;font-weight:900;font-size:15px;margin-bottom:6px;"></div>
       <div style="font-size:10px;color:var(--muted);margin-bottom:10px;">ℹ️ الزريعة الموجودة في قسم الزريعة لا تُحسب ضمن القطاع ولا الربح.</div>
       <div style="display:flex;gap:9px;">
-        <button class="btn btn-gold" onclick="exportSectorPnlPDF()">📄 تصدير PDF</button>
+        <button class="btn" id="sp-btn-img" style="background:linear-gradient(135deg,#128c7e,#25d366);color:#fff;border:none;" onclick="shareSectorPnlImage()">📸 إرسال صورة واتساب</button>
+        <button class="btn btn-gold" id="sp-btn-pdf" ${mode === 'image' ? 'style="display:none;"' : ''} onclick="exportSectorPnlPDF()">📄 تصدير PDF</button>
         <button class="btn btn-danger" onclick="closeSectorPnlExport()">✕ إغلاق</button>
       </div>
     </div>`;
@@ -9967,6 +9969,98 @@ function exportSectorPnlPDF() {
   openPrintWindow(html, 'ربح_' + sec.name + '_' + new Date().toISOString().split('T')[0]);
   toast('📄 اختر "حفظ كـ PDF" من نافذة الطباعة', 'ok');
 }
+
+// ── صورة بنفس شكل نافذة "تصدير قطاع — حساب الربح" (فقط) وإرسالها واتساب ──
+async function drawSectorPnlCanvas(k, sale) {
+  const sec = SECTORS[k], n = sectorPnlNumbers(k), net = sale - n.total;
+  try { await document.fonts.load('700 20px Cairo'); await document.fonts.load('900 24px Cairo'); } catch (e) {}
+  const W = 600, PAD = 22, dpr = 2;
+  const H = 640;
+  const cv = document.createElement('canvas'); cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext('2d'); g.scale(dpr, dpr); g.direction = 'rtl'; g.textBaseline = 'middle';
+  const F = (w, s) => w + ' ' + s + 'px Cairo, Tahoma, "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+  const rr = (x, y, w, h, r, fill, stroke) => { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h);
+    if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1.2; g.stroke(); } };
+  const txt = (t, x, y, font, color, align) => { g.font = font; g.fillStyle = color; g.textAlign = align; g.fillText(t, x, y); };
+  const R = W - PAD, L = PAD;
+
+  g.fillStyle = '#0a1f36'; g.fillRect(0, 0, W, H);
+  rr(W / 2 - 22, 12, 44, 4, 2, 'rgba(0,229,255,.35)');
+
+  let y = 58;
+  txt('📤 تصدير قطاع — حساب الربح', R, y, F('900', 24), '#00e5ff', 'right');
+  y += 44;
+  txt('اختر القطاع', R, y, F('600', 15), '#8fa7c2', 'right');
+  y += 18;
+  rr(L, y, W - 2 * PAD, 62, 14, '#06101d', 'rgba(0,229,255,.18)');
+  txt(sec.icon + ' ' + sec.name, R - 18, y + 31, F('600', 19), '#ffffff', 'right');
+  y += 62 + 22;
+
+  const rows = [
+    ['🐟 تكلفة السمك', _spFmt(n.fish)],
+    ['🌿 تكلفة العلف' + (n.kg > 0 ? ' (' + Math.round(n.kg).toLocaleString('ar-EG') + ' كجم)' : ''), _spFmt(n.feed)],
+    ['💸 المصاريف', _spFmt(n.exp)]
+  ];
+  const ch = 16 + rows.length * 36 + 12 + 44;
+  rr(L, y, W - 2 * PAD, ch, 14, '#0c2339', 'rgba(0,229,255,.12)');
+  let ry = y + 34;
+  rows.forEach(r => {
+    txt(r[0], R - 16, ry, F('600', 16), '#e6f1fb', 'right');
+    txt(r[1], L + 16, ry, F('600', 16), '#e6f1fb', 'left');
+    ry += 36;
+  });
+  g.strokeStyle = 'rgba(255,255,255,.14)'; g.lineWidth = 1; g.beginPath(); g.moveTo(L + 16, ry - 14); g.lineTo(R - 16, ry - 14); g.stroke();
+  ry += 10;
+  txt('📊 إجمالي التكلفة', R - 16, ry, F('900', 17), '#00e5ff', 'right');
+  txt(_spFmt(n.total), L + 16, ry, F('900', 17), '#00e5ff', 'left');
+  y += ch + 26;
+
+  txt('💰 بعت السمك بكام في هذا القطاع؟ (ج.م)', R, y, F('600', 15), '#8fa7c2', 'right');
+  y += 18;
+  rr(L, y, W - 2 * PAD, 62, 14, '#06101d', 'rgba(0,229,255,.18)');
+  txt(String(sale), R - 18, y + 31, F('600', 19), '#ffffff', 'right');
+  y += 62 + 24;
+
+  const col = net > 0 ? '#06d6a0' : net < 0 ? '#ff5d5d' : '#e6f1fb';
+  rr(L, y, W - 2 * PAD, 72, 14, net > 0 ? 'rgba(6,214,160,.16)' : net < 0 ? 'rgba(255,93,93,.16)' : 'rgba(255,255,255,.07)', net > 0 ? 'rgba(6,214,160,.35)' : net < 0 ? 'rgba(255,93,93,.35)' : 'rgba(255,255,255,.15)');
+  txt((net > 0 ? '📈 الربح: ' : net < 0 ? '📉 الخسارة: ' : '⚖️ تعادل: ') + _spFmt(Math.abs(net)), W / 2, y + 36, F('900', 24), col, 'center');
+  y += 72 + 26;
+
+  txt('ℹ️ الزريعة الموجودة في قسم الزريعة لا تُحسب ضمن القطاع ولا الربح.', R, y, F('600', 13), '#8fa7c2', 'right');
+  y += 24;
+  if (y + 14 < H) { /* قص الارتفاع الزائد */ const c2 = document.createElement('canvas'); const h2 = Math.ceil(y + 14); c2.width = W * dpr; c2.height = h2 * dpr; c2.getContext('2d').drawImage(cv, 0, 0); return c2; }
+  return cv;
+}
+
+async function shareSectorPnlImage() {
+  const k = document.getElementById('sp-sector')?.value; if (!k) return;
+  const sale = parseFloat(document.getElementById('sp-sale')?.value);
+  if (isNaN(sale) || sale < 0) { toast('❌ أدخل مبلغ البيع أولاً', 'err'); return; }
+  const btn = document.getElementById('sp-btn-img');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> جاري التجهيز...'; }
+  try {
+    const cv = await drawSectorPnlCanvas(k, sale);
+    const blob = await new Promise(res => cv.toBlob(res, 'image/png'));
+    const file = new File([blob], 'sector-profit-' + k + '.png', { type: 'image/png' });
+    const n = sectorPnlNumbers(k), net = sale - n.total;
+    const text = SECTORS[k].name + ' — ' + (net >= 0 ? 'الربح: ' : 'الخسارة: ') + _spFmt(Math.abs(net));
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: 'تقرير ' + SECTORS[k].name, text }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    // بديل (الكمبيوتر): تنزيل الصورة وفتح واتساب لإرفاقها
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+    toast('✅ تم حفظ الصورة — أرفقها في محادثة واتساب', 'ok');
+  } catch (err) {
+    console.error(err); toast('❌ تعذّر إنشاء الصورة: ' + err.message, 'err');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '📸 إرسال صورة واتساب'; }
+  }
+}
+window.shareSectorPnlImage = shareSectorPnlImage;
 window.openSectorPnlExport = openSectorPnlExport;
 window.closeSectorPnlExport = closeSectorPnlExport;
 window.spOnSectorChange = spOnSectorChange;
