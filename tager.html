@@ -987,6 +987,55 @@
 </style>
 </head>
 <body>
+<script>
+// ===== القطاعات: الأساسية + أي قطاع جديد محفوظ في الفواتير =====
+(function () {
+  const BASE = ['القطاع الأول','القطاع الثاني','القطاع الثالث','القطاع الرابع','الصرف الوسطاني','الصرف سكة القطار','الصرف القنالي','المغزي'];
+  const OTHER = '__other__';
+  const attr = v => String(v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+
+  window.sectorOptionsHTML = function (selected, emptyLabel) {
+    const names = new Set(BASE);
+    Object.values(window.appState?.invoices || {}).forEach(inv => { if (inv.sector) names.add(inv.sector); });
+    if (selected) names.add(selected);
+    return `<option value="">${emptyLabel}</option>` +
+      [...names].map(n => `<option value="${attr(n)}" ${n === selected ? 'selected' : ''}>${attr(n)}</option>`).join('') +
+      `<option value="${OTHER}">➕ أخرى (قطاع جديد)</option>`;
+  };
+
+  window.toggleOtherSector = function (prefix) {
+    const input = document.getElementById(prefix + '-sector-other');
+    const isOther = document.getElementById(prefix + '-sector').value === OTHER;
+    input.style.display = isOther ? 'block' : 'none';
+    if (isOther) input.focus(); else input.value = '';
+  };
+
+  // يرجّع اسم القطاع، أو null لو اختار «أخرى» ومكتبش الاسم
+  window.getSectorValue = function (prefix) {
+    const select = document.getElementById(prefix + '-sector');
+    if (!select) return '';
+    if (select.value !== OTHER) return select.value;
+    const name = document.getElementById(prefix + '-sector-other').value
+      .replace(/[<>"'`\\]/g, '').replace(/\s+/g, ' ').trim();
+    return name || null;
+  };
+
+  // تحديث قائمة الفاتورة الجديدة مع الحفاظ على الاختيار الحالي
+  window.refreshInvSector = function (value) {
+    const select = document.getElementById('inv-sector');
+    if (!select) return;
+    const current = value !== undefined ? value : select.value;
+    select.innerHTML = sectorOptionsHTML(current === OTHER ? '' : current, '-- اختر القطاع --');
+    select.value = current;
+    toggleOtherSectorQuiet(current);
+  };
+  function toggleOtherSectorQuiet(value) {
+    const input = document.getElementById('inv-sector-other');
+    if (value !== OTHER) { input.value = ''; input.style.display = 'none'; }
+  }
+})();
+</script>
+
 
 <!-- ============ PWA SPLASH SCREEN ============ -->
 <div id="pwa-splash">
@@ -1165,7 +1214,7 @@
         </div>
         <div class="form-group">
           <label class="form-label">🏢 القطاع / المكان (اختياري)</label>
-   <select id="inv-sector" class="form-select">
+   <select id="inv-sector" class="form-select" onchange="toggleOtherSector('inv')">
   <option value="">-- اختر القطاع --</option>
   <option value="القطاع الأول">القطاع الأول</option>
   <option value="القطاع الثاني">القطاع الثاني</option>
@@ -1175,7 +1224,9 @@
   <option value="الصرف سكة القطار">الصرف سكة القطار</option>
   <option value="الصرف القنالي">الصرف القنالي</option>
   <option value="المغزي">المغزي</option>
+  <option value="__other__">➕ أخرى (قطاع جديد)</option>
 </select>
+<input type="text" id="inv-sector-other" class="form-input" placeholder="اكتب اسم القطاع الجديد" maxlength="40" style="display:none;margin-top:8px">
         </div>
         <div class="form-group">
           <label class="form-label">🤝 عمولة التاجر % (اختياري)</label>
@@ -1810,7 +1861,7 @@ function initInvoiceForm() {
   document.getElementById('inv-phone').value = '';
   document.getElementById('inv-shop').value = '';
   document.getElementById('inv-commission').value = '';
-  document.getElementById('inv-sector').value = '';
+  refreshInvSector('');
   document.getElementById('phone-error').style.display = 'none';
   renderFishChips();
   document.getElementById('fish-items-container').innerHTML = '';
@@ -2332,7 +2383,8 @@ window.saveInvoice = async function() {
   const clientName = document.getElementById('inv-client').value.trim();
   const phone = document.getElementById('inv-phone').value.trim();
   const shopName = document.getElementById('inv-shop').value.trim();
-  const sector = document.getElementById('inv-sector').value.trim();
+  const sector = getSectorValue('inv');
+  if (sector === null) return showToast('❌ اكتب اسم القطاع الجديد');
   const invDateISO = document.getElementById('inv-date').value || getTodayISO();
   if (!clientName) return showToast('❌ يرجى إدخال اسم العميل');
   if (!validatePhone(phone)) return showToast('❌ رقم الهاتف غير صحيح');
@@ -3247,6 +3299,7 @@ function debounceRender(key, fn, delay) {
 
 function setupListeners() {
   onValue(ref(db, 'invoices'), snap => {
+    setTimeout(() => refreshInvSector(), 0); // بعد تحديث الفواتير
     window.appState.invoices = snap.val() || {};
     debounceRender('invoices', () => {
       updateDashboard(); renderHistory(); renderPricesPage();
@@ -6654,17 +6707,10 @@ window.editInvoiceModal = function(invoiceId) {
       </div>
       <div class="form-group">
         <label class="form-label">🏢 القطاع / المكان (اختياري)</label>
-   <select id="ei-sector" class="form-select">
-  <option value="">-- بدون قطاع --</option>
-  <option value="القطاع الأول" ${inv.sector==='القطاع الأول'?'selected':''}>القطاع الأول</option>
-  <option value="القطاع الثاني" ${inv.sector==='القطاع الثاني'?'selected':''}>القطاع الثاني</option>
-  <option value="القطاع الثالث" ${inv.sector==='القطاع الثالث'?'selected':''}>القطاع الثالث</option>
-  <option value="القطاع الرابع" ${inv.sector==='القطاع الرابع'?'selected':''}>القطاع الرابع</option>
-  <option value="الصرف الوسطاني" ${inv.sector==='الصرف الوسطاني'?'selected':''}>الصرف الوسطاني</option>
-  <option value="الصرف سكة القطار" ${inv.sector==='الصرف سكة القطار'?'selected':''}>الصرف سكة القطار</option>
-  <option value="الصرف القنالي" ${inv.sector==='الصرف القنالي'?'selected':''}>الصرف القنالي</option>
-  <option value="المغزي" ${inv.sector==='المغزي'?'selected':''}>المغزي</option>
+   <select id="ei-sector" class="form-select" onchange="toggleOtherSector('ei')">
+  ${sectorOptionsHTML(inv.sector, '-- بدون قطاع --')}
 </select>
+<input type="text" id="ei-sector-other" class="form-input" placeholder="اكتب اسم القطاع الجديد" maxlength="40" style="display:none;margin-top:8px">
       </div>
       <div class="form-group">
         <label class="form-label">🤝 عمولة %</label>
@@ -6938,7 +6984,8 @@ window.saveEditInvoice = async function(invoiceId) {
   const newClientName = document.getElementById('ei-client')?.value.trim();
   const newPhone = document.getElementById('ei-phone')?.value.trim();
   const newShop = document.getElementById('ei-shop')?.value.trim();
-    const newSector = document.getElementById('ei-sector')?.value || '';
+    const newSector = getSectorValue('ei');
+  if (newSector === null) return showToast('❌ اكتب اسم القطاع الجديد');
   
   // استخدام حقل العمولة اليدوي إن وجد، وإلا استخدم الأصلي
   const commManualEl = document.getElementById('ei-commission-manual');
@@ -8618,6 +8665,7 @@ window.executeResetData = async function() {
     renderHistory();
     initInvoiceForm();
     if(typeof renderSectors === 'function') renderSectors();
+    refreshInvSector();
     if(typeof renderPricesPage === 'function') renderPricesPage();
 
   } catch (error) {
